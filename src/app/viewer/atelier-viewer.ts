@@ -12,7 +12,7 @@ import { ThreeDemo } from '../core/three/three-demo';
 import { SketchfabService } from '../core/sketchfab/sketchfab.service';
 import { SketchfabModel } from '../core/sketchfab/sketchfab.types';
 
-type Phase = 'token' | 'links' | 'downloading' | 'parsing' | 'ready' | 'error';
+type Phase = 'token' | 'local' | 'links' | 'downloading' | 'parsing' | 'ready' | 'error';
 
 interface ClipInfo {
   name: string;
@@ -143,6 +143,9 @@ export class AtelierViewer extends ThreeDemo {
   protected readonly tokenDraft = signal('');
   protected readonly hasToken = computed(() => !!this.api.token());
   protected readonly directName = signal('');
+  /** True once a local file (or ?src= URL) owns the scene instead of Sketchfab. */
+  protected readonly localFile = signal(false);
+  protected readonly dragOver = signal(false);
 
   protected readonly wireframe = signal(false);
   protected readonly autoRotate = signal(true);
@@ -176,6 +179,7 @@ export class AtelierViewer extends ThreeDemo {
   private readonly keys = new Set<string>();
   private keydownFn?: (e: KeyboardEvent) => void;
   private keyupFn?: (e: KeyboardEvent) => void;
+  private dropGuardFn?: (e: DragEvent) => void;
 
   protected onInit(): void {
     this.camera.position.set(3, 2, 4);
@@ -201,6 +205,13 @@ export class AtelierViewer extends ThreeDemo {
       this.keyupFn = (e) => this.onKey(e, false);
       window.addEventListener('keydown', this.keydownFn);
       window.addEventListener('keyup', this.keyupFn);
+
+      // keep the browser from navigating away when a file drop misses the viewer
+      this.dropGuardFn = (e: DragEvent) => {
+        if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+      };
+      window.addEventListener('dragover', this.dropGuardFn);
+      window.addEventListener('drop', this.dropGuardFn);
     });
 
     void this.begin();
@@ -229,6 +240,10 @@ export class AtelierViewer extends ThreeDemo {
   protected override onDispose(): void {
     if (this.keydownFn) window.removeEventListener('keydown', this.keydownFn);
     if (this.keyupFn) window.removeEventListener('keyup', this.keyupFn);
+    if (this.dropGuardFn) {
+      window.removeEventListener('dragover', this.dropGuardFn);
+      window.removeEventListener('drop', this.dropGuardFn);
+    }
     this.controls?.dispose();
     this.pmrem?.dispose();
     this.dracoLoader?.dispose();
@@ -291,7 +306,9 @@ export class AtelierViewer extends ThreeDemo {
         this.set(() => this.phase.set('downloading'));
         const buffer = await this.fetchWithProgress(direct, 0);
         this.set(() => this.phase.set('parsing'));
-        this.placeInScene(await this.parseGlb(buffer));
+        const gltf = await this.parseGlb(buffer);
+        if (this.localFile()) return; // a dropped file won the race
+        this.placeInScene(gltf);
         this.set(() => this.phase.set('ready'));
       } catch (err) {
         this.set(() => {
@@ -321,6 +338,7 @@ export class AtelierViewer extends ThreeDemo {
   }
 
   private async loadModel(): Promise<void> {
+    if (this.localFile()) return; // user switched to local files mid-flow
     try {
       this.set(() => {
         this.phase.set('links');
@@ -440,7 +458,108 @@ export class AtelierViewer extends ThreeDemo {
     });
   }
 
+  /* ================= local files ================= */
+
+  /** Skip the Sketchfab token entirely: empty stage + drop zone. */
+  protected continueLocal(): void {
+    this.set(() => this.phase.set('local'));
+  }
+
+  protected onFileChosen(e: Event): void {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = ''; // allow re-picking the same file
+    if (file) void this.loadLocalFile(file);
+  }
+
+  protected onDragOver(e: DragEvent): void {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    this.set(() => this.dragOver.set(true));
+  }
+
+  protected onDragLeave(e: DragEvent): void {
+    const host = e.currentTarget as HTMLElement;
+    if (host.contains(e.relatedTarget as Node | null)) return;
+    this.set(() => this.dragOver.set(false));
+  }
+
+  protected onDrop(e: DragEvent): void {
+    e.preventDefault();
+    this.set(() => this.dragOver.set(false));
+    const file = e.dataTransfer?.files?.[0];
+    if (file) void this.loadLocalFile(file);
+  }
+
+  protected async loadLocalFile(file: File): Promise<void> {
+    try {
+      this.set(() => {
+        this.localFile.set(true);
+        this.directName.set(file.name);
+        this.errorMsg.set('');
+        this.phase.set('parsing');
+      });
+      const buffer = await file.arrayBuffer();
+      const gltf = await this.parseLocal(buffer);
+      this.placeInScene(gltf);
+      this.set(() => this.phase.set('ready'));
+    } catch (err) {
+      this.set(() => {
+        this.errorMsg.set(err instanceof Error ? err.message : 'could not parse file');
+        this.phase.set('error');
+      });
+    }
+  }
+
+  /** Sniff the container: GLB magic, zip magic, or bare JSON .gltf. */
+  private parseLocal(buffer: ArrayBuffer): Promise<GLTF> {
+    const magic = new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength)));
+    if (magic === 'glTF') return this.parseGlb(buffer);
+    if (magic.startsWith('PK')) return this.parseGltfZip(buffer);
+    const json = JSON.parse(new TextDecoder().decode(buffer));
+    specGlossToMetalRough(json);
+    return new Promise((resolve, reject) => {
+      this.buildLoader().parse(JSON.stringify(json), '', resolve, reject);
+    });
+  }
+
+  /** Remove the current model and free its GPU resources and blob URLs. */
+  private unloadCurrent(): void {
+    if (this.mixer && this.loaded) {
+      this.mixer.stopAllAction();
+      this.mixer.uncacheRoot(this.loaded);
+    }
+    this.mixer = undefined;
+    this.actions = [];
+    if (this.loaded) {
+      this.scene.remove(this.loaded);
+      this.loaded.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of mats) {
+          if (!m) continue;
+          for (const v of Object.values(m)) {
+            if (v instanceof THREE.Texture) v.dispose();
+          }
+          m.dispose();
+        }
+      });
+      this.loaded = undefined;
+    }
+    for (const url of this.blobUrls) URL.revokeObjectURL(url);
+    this.blobUrls.length = 0;
+    this.set(() => {
+      this.clips.set([]);
+      this.weights.set([]);
+      this.triCount.set(0);
+      this.animOpen.set(false);
+    });
+  }
+
   private placeInScene(gltf: GLTF): void {
+    this.unloadCurrent();
     this.loaded = gltf.scene;
 
     let tris = 0;

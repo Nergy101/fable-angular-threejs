@@ -1,4 +1,7 @@
-<div class="viewer">
+<div class="viewer"
+  (dragover)="onDragOver($event)"
+  (dragleave)="onDragLeave($event)"
+  (drop)="onDrop($event)">
   <div class="canvas-host"><canvas #canvas></canvas></div>
 
   <header class="hud hud-top">
@@ -7,9 +10,10 @@
     } @else {
       <a [routerLink]="['/explorer', uid()]" class="back">← model page</a>
     }
+    <button class="chip load-another" (click)="fileInput.click()">+ load another</button>
     <div class="title">
       <span class="kicker"><span class="tick">▸</span> atelier viewer</span>
-      <h1>{{ src() ? directName() : (model()?.name ?? '…') }}</h1>
+      <h1>{{ (src() || localFile()) ? directName() : (model()?.name ?? '…') }}</h1>
     </div>
     @if (phase() === 'ready') {
       <div class="stats">
@@ -67,7 +71,25 @@
     </aside>
   }
 
+  @if (dragOver()) {
+    <div class="drop-overlay">
+      <div class="drop-hint">
+        <strong>drop to load</strong>
+        <span>.glb · .gltf · .zip — replaces the current model</span>
+      </div>
+    </div>
+  }
+
   @switch (phase()) {
+    @case ('local') {
+      <div class="empty-state">
+        <div class="drop-hint">
+          <strong>drop a model to begin</strong>
+          <span>.glb · .gltf · .zip</span>
+          <button class="btn btn-acc" (click)="fileInput.click()">choose a file</button>
+        </div>
+      </div>
+    }
     @case ('token') {
       <div class="overlay">
         <div class="panel">
@@ -94,6 +116,16 @@
               load model
             </button>
           </div>
+          <div class="alt-row">
+            <span class="alt-line"></span>
+            <span class="alt-or">or</span>
+            <span class="alt-line"></span>
+          </div>
+          <button class="btn btn-ghost" (click)="continueLocal()">continue using local files</button>
+          <p class="alt-hint">
+            drop a <b>.glb</b> / <b>.gltf</b> / <b>.zip</b> anywhere on the page,
+            or use the <b>open file</b> chip in the toolbar below
+          </p>
         </div>
       </div>
     }
@@ -116,12 +148,17 @@
         <div class="panel">
           <h2>That didn't load</h2>
           <p class="err">{{ errorMsg() }}</p>
-          <p>
-            Some archives can't be fetched cross-origin. You can still download the file
-            from the <a [routerLink]="['/explorer', uid()]">model page</a> and inspect it
-            locally.
-          </p>
-          <button class="btn" (click)="retry()">retry</button>
+          @if (localFile()) {
+            <p>Drop another <b>.glb</b> / <b>.gltf</b> / <b>.zip</b>, or pick a different file.</p>
+            <button class="btn btn-acc" (click)="fileInput.click()">choose file</button>
+          } @else {
+            <p>
+              Some archives can't be fetched cross-origin. You can still download the file
+              from the <a [routerLink]="['/explorer', uid()]">model page</a> and inspect it
+              locally.
+            </p>
+            <button class="btn" (click)="retry()">retry</button>
+          }
         </div>
       </div>
     }
@@ -131,6 +168,7 @@
     <button class="chip" [class.on]="autoRotate()" (click)="toggleRotate()">turntable</button>
     <button class="chip" [class.on]="wireframe()" (click)="toggleWireframe()">wireframe</button>
     <button class="chip" [class.on]="showGrid()" (click)="toggleGrid()">grid</button>
+    <button class="chip" (click)="fileInput.click()">open file</button>
     <span class="nav-help">
       drag orbit · right-drag pan · scroll zoom · <b>WASD</b>/arrows fly ·
       <b>Q</b>/<b>E</b> down/up · <b>⇧</b> sprint
@@ -141,4 +179,6 @@
         (input)="setExposure(+$any($event.target).value)" />
     </div>
   </footer>
+
+  <input #fileInput type="file" accept=".glb,.gltf,.zip" hidden (change)="onFileChosen($event)" />
 </div>

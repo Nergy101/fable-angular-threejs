@@ -51,6 +51,13 @@
   &:hover { color: var(--acc); }
 }
 
+.load-another {
+  background: rgba(13, 14, 19, 0.7);
+  white-space: nowrap;
+
+  &:hover { border-color: var(--acc); color: var(--acc); }
+}
+
 .title {
   flex: 1;
   min-width: 0;
@@ -345,4 +352,77 @@
   color: var(--ink-faint);
 
   input { width: 140px; }
+}
+
+/* ---- local file drop ---- */
+
+.empty-state {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: rgba(10, 11, 14, 0.55);
+  backdrop-filter: blur(3px);
+}
+
+.drop-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 36px 52px;
+  border: 2px dashed var(--acc);
+  border-radius: var(--radius-lg);
+  background: rgba(13, 14, 19, 0.88);
+  text-align: center;
+  pointer-events: auto;
+
+  strong { font-size: 20px; }
+
+  span {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: var(--ink-dim);
+  }
+
+  .btn { margin-top: 8px; }
+}
+
+.panel .alt-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0 14px;
+
+  .alt-line { flex: 1; height: 1px; background: var(--line); }
+
+  .alt-or {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+  }
+}
+
+.panel .alt-hint {
+  margin: 14px 0 0;
+  font-size: 11.5px;
+  color: var(--ink-faint);
+
+  b { color: var(--ink-dim); font-weight: 600; }
 }
